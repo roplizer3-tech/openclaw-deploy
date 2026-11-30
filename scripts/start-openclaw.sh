@@ -61,7 +61,7 @@ if [ ! -f "$CONFIG_PATH" ]; then
 fi
 
 # Clear stale gateway lock files left by ungraceful container kills (SIGKILL / OOM)
-find "$STATE_DIR" -maxdepth 2 -name '*gateway*.lock' -delete 2>/dev/null || true
+find "$STATE_DIR" /tmp -name 'gateway.*.lock' -delete 2>/dev/null || true
 
 if [ "$#" -gt 0 ]; then
   exec node /app/openclaw.mjs "$@"
