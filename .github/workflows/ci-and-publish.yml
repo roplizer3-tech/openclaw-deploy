@@ -72,13 +72,20 @@ jobs:
             -v oc_secrets:/home/node/.config/openclaw \
             openclaw-test:latest
 
+          READY_2=0
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
               echo "Gateway ready after restart (${i} checks)"
+              READY_2=1
               break
             fi
             sleep 2
           done
+          if [ "$READY_2" != "1" ]; then
+            echo "=== oc-test-2 failed to become ready; logs: ==="
+            docker logs oc-test-2 || true
+            exit 1
+          fi
 
           echo "=== 5. Verify persisted token, config, and workspace canary ==="
           TOKEN_2=$(docker exec oc-test-2 cat /home/node/.openclaw/gateway.token)

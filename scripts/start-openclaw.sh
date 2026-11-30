@@ -46,6 +46,13 @@ if [ ! -f "$CONFIG_PATH" ]; then
       },
       cron: {
         enabled: true
+      },
+      plugins: {
+        entries: {
+          "active-memory": {
+            enabled: true
+          }
+        }
       }
     };
     fs.writeFileSync(process.argv[1], JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
