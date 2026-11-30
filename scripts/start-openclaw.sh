@@ -60,6 +60,9 @@ if [ ! -f "$CONFIG_PATH" ]; then
   echo "[openclaw-init] Created initial config at $CONFIG_PATH"
 fi
 
+# Clear stale gateway lock files left by ungraceful container kills (SIGKILL / OOM)
+find "$STATE_DIR" -maxdepth 2 -name '*gateway*.lock' -delete 2>/dev/null || true
+
 if [ "$#" -gt 0 ]; then
   exec node /app/openclaw.mjs "$@"
 fi
