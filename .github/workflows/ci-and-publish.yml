@@ -1,0 +1,107 @@
+name: CI Test & Publish OpenClaw
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build local test image
+        run: docker build -t openclaw-test:latest .
+
+      - name: Test persistence, restart survival, health endpoints, and Control UI
+        run: |
+          set -euo pipefail
+          docker volume create oc_state
+          docker volume create oc_ws
+          docker volume create oc_secrets
+
+          echo "=== 1. First boot ==="
+          docker run -d --name oc-test-1 \
+            -p 18789:18789 \
+            -v oc_state:/home/node/.openclaw \
+            -v oc_ws:/home/node/.openclaw/workspace \
+            -v oc_secrets:/home/node/.config/openclaw \
+            openclaw-test:latest
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18789/healthz >/dev/null 2>&1; then
+              echo "Gateway healthy after ${i}s"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "=== 2. Check version & probe endpoints ==="
+          docker exec oc-test-1 node /app/openclaw.mjs --version
+          curl -sf -i http://127.0.0.1:18789/healthz
+          echo ""
+          curl -sf -i http://127.0.0.1:18789/startupz
+          echo ""
+          curl -sf -i http://127.0.0.1:18789/readyz
+          echo ""
+          UI_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/)
+          echo "Control UI HTTP status: $UI_CODE"
+          test "$UI_CODE" = "200"
+
+          echo "=== 3. Verify token & write persistence canary ==="
+          TOKEN_1=$(docker exec oc-test-1 cat /home/node/.openclaw/gateway.token)
+          test -n "$TOKEN_1"
+          docker exec oc-test-1 sh -c 'echo "persist-ok-2026" > /home/node/.openclaw/workspace/CANARY.txt'
+          docker exec oc-test-1 node /app/openclaw.mjs doctor --non-interactive || true
+
+          echo "=== 4. Destroy container and recreate with same volumes ==="
+          docker rm -f oc-test-1
+          docker run -d --name oc-test-2 \
+            -p 18789:18789 \
+            -v oc_state:/home/node/.openclaw \
+            -v oc_ws:/home/node/.openclaw/workspace \
+            -v oc_secrets:/home/node/.config/openclaw \
+            openclaw-test:latest
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18789/healthz >/dev/null 2>&1; then
+              echo "Gateway healthy after restart (${i}s)"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "=== 5. Verify persisted token, config, and workspace canary ==="
+          TOKEN_2=$(docker exec oc-test-2 cat /home/node/.openclaw/gateway.token)
+          test "$TOKEN_1" = "$TOKEN_2"
+          CANARY=$(docker exec oc-test-2 cat /home/node/.openclaw/workspace/CANARY.txt)
+          test "$CANARY" = "persist-ok-2026"
+          curl -sf http://127.0.0.1:18789/healthz
+          docker rm -f oc-test-2
+          docker volume rm oc_state oc_ws oc_secrets
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/openclaw:latest
+            ghcr.io/${{ github.repository_owner }}/openclaw:2026.11.12
