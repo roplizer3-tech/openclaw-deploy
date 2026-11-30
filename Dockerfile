@@ -9,6 +9,7 @@ ENV HOME=/home/node \
     OPENCLAW_CONFIG_DIR=/home/node/.openclaw \
     OPENCLAW_WORKSPACE_DIR=/home/node/.openclaw/workspace \
     OPENCLAW_GATEWAY_PORT=18789 \
+    NODE_OPTIONS="--max-old-space-size=768" \
     NODE_ENV=production
 
 EXPOSE 18789

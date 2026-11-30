@@ -36,6 +36,7 @@ if [ ! -f "$CONFIG_PATH" ]; then
         mode: "local",
         bind: "lan",
         port: Number(process.env.OPENCLAW_GATEWAY_PORT || 18789),
+        trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1", "::1"],
         controlUi: {
           enabled: true,
           dangerouslyAllowHostHeaderOriginFallback: true
@@ -58,6 +59,19 @@ if [ ! -f "$CONFIG_PATH" ]; then
     fs.writeFileSync(process.argv[1], JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
   ' "$CONFIG_PATH"
   echo "[openclaw-init] Created initial config at $CONFIG_PATH"
+else
+  # Ensure trustedProxies is populated if missing (needed behind PaaS reverse proxies)
+  node -e '
+    const fs = require("node:fs");
+    const p = process.argv[1];
+    const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+    cfg.gateway = cfg.gateway || {};
+    if (!Array.isArray(cfg.gateway.trustedProxies) || cfg.gateway.trustedProxies.length === 0) {
+      cfg.gateway.trustedProxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1", "::1"];
+      fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
+      console.log("[openclaw-init] Added default gateway.trustedProxies to " + p);
+    }
+  ' "$CONFIG_PATH"
 fi
 
 # Clear stale gateway lock files left by ungraceful container kills (SIGKILL / OOM)
