@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-STATE_DIR="${OPENCLAW_STATE_DIR:-/home/node/.openclaw}"
+STATE_DIR="${OPENCLAW_STATE_DIR:-/data/.openclaw}"
 WORKSPACE_DIR="${OPENCLAW_WORKSPACE_DIR:-$STATE_DIR/workspace}"
 CONFIG_PATH="${OPENCLAW_CONFIG_PATH:-$STATE_DIR/openclaw.json}"
-SECRETS_DIR="/home/node/.config/openclaw"
+SECRETS_DIR="/data/.config/openclaw"
 TOKEN_FILE="$STATE_DIR/gateway.token"
 
 mkdir -p "$STATE_DIR" "$WORKSPACE_DIR" "$SECRETS_DIR"
