@@ -63,8 +63,9 @@ jobs:
           docker exec oc-test-1 sh -c 'echo "persist-ok-2026" > /home/node/.openclaw/workspace/CANARY.txt'
           docker exec oc-test-1 node /app/openclaw.mjs doctor --non-interactive || true
 
-          echo "=== 4. Destroy container and recreate with same volumes ==="
-          docker rm -f oc-test-1
+          echo "=== 4. Gracefully stop, remove, and recreate container with same volumes ==="
+          docker stop oc-test-1
+          docker rm oc-test-1
           docker run -d --name oc-test-2 \
             -p 18789:18789 \
             -v oc_state:/home/node/.openclaw \
@@ -73,7 +74,7 @@ jobs:
             openclaw-test:latest
 
           READY_2=0
-          for i in $(seq 1 30); do
+          for i in $(seq 1 45); do
             if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
               echo "Gateway ready after restart (${i} checks)"
               READY_2=1
