@@ -37,12 +37,13 @@ jobs:
             openclaw-test:latest
 
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:18789/healthz >/dev/null 2>&1; then
-              echo "Gateway healthy after ${i}s"
+            if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
+              echo "Gateway ready after ${i} checks"
               break
             fi
             sleep 2
           done
+          docker logs oc-test-1 | tail -n 30
 
           echo "=== 2. Check version & probe endpoints ==="
           docker exec oc-test-1 node /app/openclaw.mjs --version
@@ -72,8 +73,8 @@ jobs:
             openclaw-test:latest
 
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:18789/healthz >/dev/null 2>&1; then
-              echo "Gateway healthy after restart (${i}s)"
+            if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
+              echo "Gateway ready after restart (${i} checks)"
               break
             fi
             sleep 2
