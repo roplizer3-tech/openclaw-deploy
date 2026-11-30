@@ -16,7 +16,7 @@ ENV HOME=/data \
     OPENCLAW_CONFIG_DIR=/data/.openclaw \
     OPENCLAW_WORKSPACE_DIR=/data/.openclaw/workspace \
     OPENCLAW_GATEWAY_PORT=18789 \
-    NODE_OPTIONS="--max-old-space-size=256" \
+    NODE_OPTIONS="--max-old-space-size=384" \
     NODE_ENV=production
 
 VOLUME ["/data"]
