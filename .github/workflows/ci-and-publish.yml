@@ -21,73 +21,87 @@ jobs:
       - name: Build local test image
         run: docker build -t openclaw-test:latest .
 
-      - name: Test persistence, restart survival, health endpoints, and Control UI
+      - name: Swap logic (informational, unprivileged vs privileged)
+        run: |
+          set -u
+          docker volume create oc_swap_a >/dev/null
+          docker run -d --name oc-swap-a -e SWAP_SIZE_MB=64 -v oc_swap_a:/data openclaw-test:latest >/dev/null
+          docker volume create oc_swap_b >/dev/null
+          docker run -d --name oc-swap-b --privileged -e SWAP_SIZE_MB=64 -v oc_swap_b:/data openclaw-test:latest >/dev/null
+          sleep 12
+          echo "--- unprivileged ---"; docker logs oc-swap-a 2>&1 | grep -E '\[openclaw\] (swap|mem):' || true
+          echo "--- privileged ---";   docker logs oc-swap-b 2>&1 | grep -E '\[openclaw\] (swap|mem):' || true
+          docker rm -f oc-swap-a oc-swap-b >/dev/null
+          docker volume rm oc_swap_a oc_swap_b >/dev/null
+
+      - name: Test proxy, terminal, root, memory and /data persistence
         run: |
           set -euo pipefail
           docker volume create oc_data
 
-          echo "=== 1. First boot (root + /data) ==="
+          echo "=== 1. First boot (root + /data, 2 GiB memory limit like the PaaS) ==="
           docker run -d --name oc-test-1 \
+            --memory=2g --memory-swap=2g \
             -p 18789:18789 \
+            -e SWAP_SIZE_MB=0 \
+            -e TERMINAL_PASSWORD=ci-term-pass \
             -v oc_data:/data \
             openclaw-test:latest
 
-          for i in $(seq 1 30); do
+          READY=0
+          for i in $(seq 1 60); do
             if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
-              echo "Gateway ready after ${i} checks"
-              break
+              echo "Gateway ready after ${i} checks"; READY=1; break
             fi
             sleep 2
           done
-          docker logs oc-test-1 | tail -n 20
+          if [ "$READY" != "1" ]; then docker logs oc-test-1 | tail -n 60; exit 1; fi
 
-          echo "=== 2. Check root user, version & probe endpoints ==="
+          echo "=== 2. Probes through the nginx front ==="
           test "$(docker exec oc-test-1 id -u)" = "0"
           docker exec oc-test-1 node /app/openclaw.mjs --version
-          curl -sf -i http://127.0.0.1:18789/healthz
-          echo ""
-          curl -sf -i http://127.0.0.1:18789/startupz
-          echo ""
-          curl -sf -i http://127.0.0.1:18789/readyz
-          echo ""
+          curl -sf http://127.0.0.1:18789/healthz; echo
+          curl -sf http://127.0.0.1:18789/readyz; echo
           UI_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/)
-          echo "Control UI HTTP status: $UI_CODE"
-          test "$UI_CODE" = "200"
+          echo "Control UI HTTP status: $UI_CODE"; test "$UI_CODE" = "200"
 
-          echo "=== 3. Verify token & write persistence canary in /data ==="
+          echo "=== 3. Web terminal auth ==="
+          NOAUTH=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/terminal/)
+          AUTH=$(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-term-pass http://127.0.0.1:18789/terminal/)
+          BADAUTH=$(curl -s -o /dev/null -w '%{http_code}' -u admin:wrong http://127.0.0.1:18789/terminal/)
+          echo "terminal no-auth=$NOAUTH good-auth=$AUTH bad-auth=$BADAUTH"
+          test "$NOAUTH" = "401"; test "$AUTH" = "200"; test "$BADAUTH" = "401"
+
+          echo "=== 4. Memory after warm-up (limit 2 GiB) ==="
+          sleep 45
+          docker stats --no-stream --format 'docker stats: {{.MemUsage}} ({{.MemPerc}}) cpu={{.CPUPerc}} pids={{.PIDs}}' oc-test-1
+          docker exec oc-test-1 sh -c 'echo cgroup_current=$(cat /sys/fs/cgroup/memory.current) peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null)'
+          docker logs oc-test-1 2>&1 | grep -E 'openclaw-init|\[openclaw\]' | head -n 20
+
+          echo "=== 5. Persistence canary + graceful restart ==="
           TOKEN_1=$(docker exec oc-test-1 cat /data/.openclaw/gateway.token)
           test -n "$TOKEN_1"
           docker exec oc-test-1 sh -c 'echo "persist-ok-2026" > /data/.openclaw/workspace/CANARY.txt'
-
-          echo "=== 4. Gracefully stop, remove, and recreate container with same /data volume ==="
           docker stop oc-test-1
           docker rm oc-test-1
           docker run -d --name oc-test-2 \
-            -p 18789:18789 \
-            -v oc_data:/data \
-            openclaw-test:latest
+            --memory=2g --memory-swap=2g \
+            -p 18789:18789 -e SWAP_SIZE_MB=0 -e TERMINAL_PASSWORD=ci-term-pass \
+            -v oc_data:/data openclaw-test:latest
 
           READY_2=0
-          for i in $(seq 1 45); do
+          for i in $(seq 1 60); do
             if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then
-              echo "Gateway ready after restart (${i} checks)"
-              READY_2=1
-              break
+              echo "Gateway ready after restart (${i} checks)"; READY_2=1; break
             fi
             sleep 2
           done
-          if [ "$READY_2" != "1" ]; then
-            echo "=== oc-test-2 failed to become ready; logs: ==="
-            docker logs oc-test-2 || true
-            exit 1
-          fi
+          if [ "$READY_2" != "1" ]; then docker logs oc-test-2 | tail -n 60; exit 1; fi
 
-          echo "=== 5. Verify persisted token, config, and workspace canary ==="
           TOKEN_2=$(docker exec oc-test-2 cat /data/.openclaw/gateway.token)
           test "$TOKEN_1" = "$TOKEN_2"
-          CANARY=$(docker exec oc-test-2 cat /data/.openclaw/workspace/CANARY.txt)
-          test "$CANARY" = "persist-ok-2026"
-          curl -sf http://127.0.0.1:18789/healthz
+          test "$(docker exec oc-test-2 cat /data/.openclaw/workspace/CANARY.txt)" = "persist-ok-2026"
+          curl -sf http://127.0.0.1:18789/healthz; echo
           docker rm -f oc-test-2
           docker volume rm oc_data
 

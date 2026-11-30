@@ -1,0 +1,43 @@
+name: Memory Benchmark
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: full-heap1024,  allow: "all", heap: "1024" }
+          - { name: lean-heap1024,  allow: "",    heap: "1024" }
+          - { name: lean-heap640,   allow: "",    heap: "640"  }
+    name: bench (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t oc-bench:latest .
+      - name: Run with 2 GiB limit and sample memory for 150s
+        run: |
+          set -u
+          docker run -d --name oc-bench --memory=2g --memory-swap=2g \
+            -p 18789:18789 -e SWAP_SIZE_MB=0 \
+            -e OPENCLAW_PLUGINS_ALLOW='${{ matrix.allow }}' \
+            -e NODE_OPTIONS='--max-old-space-size=${{ matrix.heap }}' \
+            oc-bench:latest >/dev/null
+          START=$(date +%s); READY_AT=""
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:18789/readyz >/dev/null 2>&1; then READY_AT=$(( $(date +%s) - START )); break; fi
+            sleep 2
+          done
+          echo "RESULT ${{ matrix.name }}: ready_after=${READY_AT:-never}s"
+          for t in 1 2 3 4 5 6 7 8 9 10; do
+            docker stats --no-stream --format 'RESULT ${{ matrix.name }}: t='$((t*15))'s {{.MemUsage}} {{.MemPerc}} pids={{.PIDs}}' oc-bench || true
+            sleep 15
+          done
+          docker exec oc-bench sh -c 'echo "RESULT ${{ matrix.name }}: peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null) oom_events=$(grep -E "^oom" /sys/fs/cgroup/memory.events 2>/dev/null | tr "\n" " ")"' || true
+          echo "RESULT ${{ matrix.name }}: healthz=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/healthz) ui=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/)"
+          docker logs oc-bench 2>&1 | grep -iE 'plugin.*(fail|error|not found|blocked)|OOM|FATAL' | head -n 10 || true
+          docker logs oc-bench 2>&1 | grep -E 'openclaw-init' | head -n 5
+          docker rm -f oc-bench >/dev/null
